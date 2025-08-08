@@ -10,7 +10,7 @@ class Token(Base):
     expired_at = Column(DateTime, nullable=False)
     user_id = Column(Integer, ForeignKey("user.id"), nullable=False)
 
-    user = relationship("User", backref="tokens")
+    user = relationship("User", back_populates="tokens")
 
     __table_args__ = (
         Index("idx_token_user_id", "user_id"),

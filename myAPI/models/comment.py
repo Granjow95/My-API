@@ -2,7 +2,6 @@ from sqlalchemy import Column, Integer, ForeignKey, Text
 from sqlalchemy.orm import relationship
 from db.database import Base
 
-
 class Comment(Base):
     __tablename__ = "comment"
 
@@ -12,5 +11,5 @@ class Comment(Base):
     user_id = Column(Integer, ForeignKey("user.id"), nullable=False)
     video_id = Column(Integer, ForeignKey("video.id"), nullable=False)
 
-    user = relationship("User", backref="comments")
-    video = relationship("Video", backref="comments")
+    user = relationship("User", back_populates="comments")
+    video = relationship("Video", back_populates="comments")

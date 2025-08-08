@@ -12,7 +12,7 @@ from schemas.auth import AuthRequest
 
 router = APIRouter()
 
-@router.post("/auth", status_code=status.HTTP_201_CREATED)
+@router.post("/", status_code=status.HTTP_201_CREATED)
 def login(payload: AuthRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(
         or_(User.username == payload.login, User.email == payload.login)

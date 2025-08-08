@@ -3,7 +3,6 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from db.database import Base
 
-
 class Video(Base):
     __tablename__ = "video"
 
@@ -16,5 +15,15 @@ class Video(Base):
     enabled = Column(Boolean, nullable=False, default=True)
 
     user_id = Column(Integer, ForeignKey("user.id"), nullable=False)
+    user = relationship("User", back_populates="videos")
 
-    user = relationship("User", backref="videos")
+    formats = relationship(
+        "VideoFormat",
+        back_populates="video",
+        cascade="all, delete-orphan"
+    )
+    comments = relationship(
+        "Comment",
+        back_populates="video",
+        cascade="all, delete-orphan"
+    )
