@@ -15,3 +15,9 @@ class UserResponse(BaseModel):
     pseudo: Optional[str]
     created_at: datetime
     email: EmailStr
+
+class UserUpdate(BaseModel):
+    username: Optional[str] = Field(None, min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_-]+$")
+    pseudo: Optional[str] = None
+    email: Optional[EmailStr] = None
+    password: Optional[str] = Field(None, min_length=6)
