@@ -1,16 +1,18 @@
-from fastapi import APIRouter, Depends, status, HTTPException
+from fastapi import APIRouter, Depends, status, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import and_
+from sqlalchemy import and_, desc
+from typing import Optional, List
+import math
 
 from db.database import get_db
 from models.user import User
-from schemas.user import UserCreate, UserUpdate
 from utils.security import hash_password
 from utils.auth import get_current_user
+from schemas.user import UserCreate, UserUpdate
 
 router = APIRouter()
 
-@router.post("/", status_code=status.HTTP_201_CREATED, response_model=dict)
+@router.post("/user", status_code=status.HTTP_201_CREATED, response_model=dict)
 def create_user(user: UserCreate, db: Session = Depends(get_db)):
     errors = []
 
@@ -22,18 +24,14 @@ def create_user(user: UserCreate, db: Session = Depends(get_db)):
     if errors:
         raise HTTPException(
             status_code=400,
-            detail={
-                "message": "Bad Request",
-                "code": 10001,
-                "data": errors
-            }
+            detail={"message": "Bad Request", "code": 10001, "data": errors}
         )
 
     new_user = User(
         username=user.username,
         pseudo=user.pseudo,
         email=user.email,
-        password=hash_password(user.password),
+        password=hash_password(user.password)
     )
     db.add(new_user)
     db.commit()
@@ -50,30 +48,8 @@ def create_user(user: UserCreate, db: Session = Depends(get_db)):
         }
     }
 
-@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user(
-    user_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    if current_user.id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Forbidden"}
-        )
 
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": "Not found"}
-        )
-
-    db.delete(user)
-    db.commit()
-    return None
-
-@router.put("/{user_id}", status_code=status.HTTP_200_OK, response_model=dict)
+@router.put("/user/{user_id}", status_code=status.HTTP_200_OK, response_model=dict)
 def update_user(
     user_id: int,
     payload: UserUpdate,
@@ -116,11 +92,7 @@ def update_user(
     if errors:
         raise HTTPException(
             status_code=400,
-            detail={
-                "message": "Bad Request",
-                "code": 10001, 
-                "data": errors,
-            },
+            detail={"message": "Bad Request", "code": 10001, "data": errors}
         )
 
     if payload.username is not None:
@@ -142,6 +114,86 @@ def update_user(
             "username": user.username,
             "pseudo": user.pseudo,
             "created_at": user.created_at,
-            "email": user.email,
+            "email": user.email
         },
+    }
+
+@router.delete("/user/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"message": "Forbidden"}
+        )
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"message": "Not found"}
+        )
+
+    db.delete(user)
+    db.commit()
+    return None
+
+@router.get("/users", status_code=status.HTTP_200_OK, response_model=dict)
+def list_users(
+    pseudo: Optional[str] = Query(None, description="Filtre partiel sur le pseudo"),
+    page: int = Query(1, ge=1, description="Numéro de page (>=1)"),
+    perPage: int = Query(5, gt=0, description="Éléments par page"),
+    per_page: Optional[int] = Query(None, alias="per_page", description="Alias accepté"),
+    db: Session = Depends(get_db),
+):
+    if per_page is not None:
+        perPage = per_page
+
+    q = db.query(User)
+    if pseudo:
+        q = q.filter(User.pseudo.like(f"%{pseudo}%"))
+
+    total_items = q.count()
+    total_pages = math.ceil(total_items / perPage) if total_items else 0
+
+    if total_items == 0:
+        if page != 1:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]}
+            )
+        return {
+            "message": "OK",
+            "data": [],
+            "pager": {"current": 1, "total": 0},
+        }
+
+    if page > total_pages:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]}
+        )
+
+    q = q.order_by(desc(User.id))
+
+    offset = (page - 1) * perPage
+    users: List[User] = q.offset(offset).limit(perPage).all()
+
+    data = [
+        {
+            "id": u.id,
+            "username": u.username,
+            "pseudo": u.pseudo,
+            "created_at": u.created_at,
+        }
+        for u in users
+    ]
+
+    return {
+        "message": "OK",
+        "data": data,
+        "pager": {"current": page, "total": total_pages},
     }
