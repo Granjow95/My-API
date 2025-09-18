@@ -1,1 +1,1 @@
-myAPI
+Projet myAPI
