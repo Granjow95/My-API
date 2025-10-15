@@ -362,3 +362,67 @@ def list_videos(
         "data": data,
         "pager": {"current": page, "total": total_pages},
     }
+
+@router.get("/user/{user_id}/videos", status_code=status.HTTP_200_OK, response_model=dict)
+def list_videos_by_user(
+    user_id: int,
+    page: int = Query(1, ge=1, description="Numéro de page (>=1)"),
+    perPage: int = Query(5, gt=0, description="Éléments par page"),
+    per_page: Optional[int] = Query(None, alias="per_page", description="Alias accepté"),
+    db: Session = Depends(get_db),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail={"message": "Not found"})
+
+    if per_page is not None:
+        perPage = per_page
+
+    q = (
+        db.query(Video)
+          .filter(Video.user_id == user_id)
+          .options(joinedload(Video.formats))
+          .order_by(desc(Video.id))
+    )
+
+    total_items = q.count()
+    total_pages = math.ceil(total_items / perPage) if total_items else 0
+
+    if total_items == 0:
+        if page != 1:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]}
+            )
+        return {
+            "message": "OK",
+            "data": [],
+            "pager": {"current": 1, "total": 0},
+        }
+
+    if page > total_pages:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]}
+        )
+
+    offset = (page - 1) * perPage
+    videos: List[Video] = q.offset(offset).limit(perPage).all()
+
+    data = [
+        {
+            "id": v.id,
+            "source": v.source,
+            "created_at": v.created_at.isoformat() if getattr(v, "created_at", None) else None,
+            "views": v.views,
+            "enabled": v.enabled,
+            "format": _format_dict_from_video(v),
+        }
+        for v in videos
+    ]
+
+    return {
+        "message": "OK",
+        "data": data,
+        "pager": {"current": page, "total": total_pages},
+    }
