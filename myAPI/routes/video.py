@@ -1,5 +1,3 @@
-
-
 import json
 import shlex
 import shutil
@@ -15,12 +13,11 @@ from fastapi import (
     UploadFile, File, Form, Query, Request
 )
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_, and_, desc
+from sqlalchemy import or_, desc
 
 from db.database import get_db
 from models.user import User
 from models.video import Video
-
 from models.video_format import VideoFormat
 from utils.auth import get_current_user
 
@@ -100,26 +97,17 @@ async def create_video_for_user(
     user_id: int,
     name: str = Form(...),
     source: UploadFile = File(...),
-
-    duration: Optional[float] = Form(None),
-    return_absolute_url: bool = Query(
-        False, description="Si true, ajoute 'source_url' absolue dans la réponse."),
+    duration: Optional[int] = Form(None),
+    return_absolute_url: bool = Query(False, description="Si true, ajoute 'source_url' absolue dans la réponse."),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-
     if current_user.id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Forbidden"}
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"message": "Forbidden"})
 
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": "Not found"}
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"message": "Not found"})
 
     errors = []
     if not name or not name.strip():
@@ -127,35 +115,20 @@ async def create_video_for_user(
     if not source or not source.filename:
         errors.append("Aucun fichier reçu dans 'source'.")
     if errors:
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Bad Request", "code": 10001, "data": errors}
-        )
+        raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10001, "data": errors})
 
     ext = Path(source.filename).suffix.lower()
     if ext not in ALLOWED_EXTS:
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Bad Request", "code": 10002,
-                    "data": [f"Extension non autorisée: {ext}"]}
-        )
+        raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10002, "data": [f"Extension non autorisée: {ext}"]})
 
     if source.content_type and not source.content_type.startswith("video/"):
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Bad Request", "code": 10003, "data": [
-                f"Type MIME invalide: {source.content_type}"]}
-        )
+        raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10003, "data": [f"Type MIME invalide: {source.content_type}"]})
 
     content_length = request.headers.get("content-length")
     if content_length:
         try:
             if int(content_length) > MAX_FILE_BYTES:
-                raise HTTPException(
-                    status_code=400,
-                    detail={"message": "Bad Request", "code": 10004,
-                            "data": ["Fichier trop volumineux (header)"]}
-                )
+                raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10004, "data": ["Fichier trop volumineux (header)"]})
         except ValueError:
             pass
 
@@ -179,11 +152,7 @@ async def create_video_for_user(
                         disk_path.unlink(missing_ok=True)
                     except Exception:
                         pass
-                    raise HTTPException(
-                        status_code=400,
-                        detail={"message": "Bad Request", "code": 10004,
-                                "data": ["Fichier trop volumineux"]}
-                    )
+                    raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10004, "data": ["Fichier trop volumineux"]})
     except HTTPException:
         raise
     except Exception:
@@ -191,11 +160,7 @@ async def create_video_for_user(
             disk_path.unlink(missing_ok=True)
         except Exception:
             pass
-        raise HTTPException(
-            status_code=500,
-            detail={"message": "Internal Server Error", "code": 10005,
-                    "data": ["Echec d'écriture du fichier"]}
-        )
+        raise HTTPException(status_code=500, detail={"message": "Internal Server Error", "code": 10005, "data": ["Echec d'écriture du fichier"]})
 
     if duration is None:
         d = probe_duration_seconds(disk_path)
@@ -226,14 +191,9 @@ async def create_video_for_user(
         except Exception:
             pass
         db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail={"message": "Internal Server Error", "code": 10006,
-                    "data": ["Echec d'enregistrement en base"]}
-        )
+        raise HTTPException(status_code=500, detail={"message": "Internal Server Error", "code": 10006, "data": ["Echec d'enregistrement en base"]})
 
-    created_iso = video.created_at.isoformat() if getattr(
-        video, "created_at", None) else None
+    created_iso = video.created_at.isoformat() if getattr(video, "created_at", None) else None
     payload = {
         "id": video.id,
         "name": video.name,
@@ -251,49 +211,28 @@ async def create_video_for_user(
         },
         "format": _format_dict_from_video(video)
     }
-
     if return_absolute_url:
         payload["source_url"] = _build_absolute_url(request, video.source)
 
-    return {
-        "message": "OK",
-        "data": payload
-    }
-
-
-def _format_dict_from_video(video: Video) -> dict:
-    fm = {vf.code: vf.uri for vf in (getattr(video, "formats", None) or [])}
-    return {
-        "1080": fm.get("1080", ""),
-        "720":  fm.get("720",  ""),
-        "480":  fm.get("480",  ""),
-        "360":  fm.get("360",  ""),
-        "240":  fm.get("240",  ""),
-        "144":  fm.get("144",  ""),
-    }
+    return {"message": "OK", "data": payload}
 
 
 @router.get("/videos", status_code=status.HTTP_200_OK, response_model=dict)
 def list_videos(
-    name: Optional[str] = Query(
-        None, description="Recherche partielle (insensible à la casse) sur le nom de la vidéo"),
-    user: Optional[str] = Query(
-        None, description="id utilisateur OU chaîne cherchant dans username/pseudo"),
-    duration: Optional[int] = Query(
-        None, description="Durée en secondes (match exact à la seconde)"),
+    name: Optional[str] = Query(None, description="Recherche partielle (insensible à la casse) sur le nom de la vidéo"),
+    user: Optional[str] = Query(None, description="id utilisateur OU chaîne cherchant dans username/pseudo"),
+    duration: Optional[int] = Query(None, description="Durée exacte (en secondes)"),
     page: int = Query(1, ge=1, description="Numéro de page (>=1)"),
     perPage: int = Query(5, gt=0, description="Éléments par page"),
-    per_page: Optional[int] = Query(
-        None, alias="per_page", description="Alias accepté"),
+    per_page: Optional[int] = Query(None, alias="per_page", description="Alias accepté"),
     db: Session = Depends(get_db),
 ):
-
     if per_page is not None:
         perPage = per_page
 
     q = (
         db.query(Video)
-          .options(joinedload(Video.formats))
+          .options(joinedload(Video.formats), joinedload(Video.user))
           .order_by(desc(Video.id))
     )
 
@@ -306,7 +245,6 @@ def list_videos(
         if u.isdigit():
             q = q.filter(Video.user_id == int(u))
         else:
-
             q = q.join(User, User.id == Video.user_id).filter(
                 or_(
                     User.username.ilike(f"%{u}%"),
@@ -315,53 +253,44 @@ def list_videos(
             )
 
     if duration is not None:
-
-        q = q.filter(and_(Video.duration >= duration,
-                     Video.duration < duration + 1))
+        q = q.filter(Video.duration == duration)
 
     total_items = q.count()
     total_pages = math.ceil(total_items / perPage) if total_items else 0
 
     if total_items == 0:
         if page != 1:
-            raise HTTPException(
-                status_code=400,
-                detail={"message": "Bad Request",
-                        "code": 10010, "data": ["Invalid page"]}
-            )
-        return {
-            "message": "OK",
-            "data": [],
-            "pager": {"current": 1, "total": 0},
-        }
+            raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]})
+        return {"message": "OK", "data": [], "pager": {"current": 1, "total": 0}}
 
     if page > total_pages:
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Bad Request",
-                    "code": 10010, "data": ["Invalid page"]}
-        )
+        raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]})
 
     offset = (page - 1) * perPage
     videos: List[Video] = q.offset(offset).limit(perPage).all()
 
-    data = [
-        {
+    data = []
+    for v in videos:
+        user_obj = None
+        if v.user:
+            user_obj = {
+                "id": v.user.id,
+                "username": v.user.username,
+                "pseudo": v.user.pseudo,
+                "created_at": v.user.created_at.isoformat() if getattr(v.user, "created_at", None) else None,
+            }
+        data.append({
             "id": v.id,
             "source": v.source,
             "created_at": v.created_at.isoformat() if getattr(v, "created_at", None) else None,
             "views": v.views,
             "enabled": v.enabled,
+            "user": user_obj,
             "format": _format_dict_from_video(v),
-        }
-        for v in videos
-    ]
+        })
 
-    return {
-        "message": "OK",
-        "data": data,
-        "pager": {"current": page, "total": total_pages},
-    }
+    return {"message": "OK", "data": data, "pager": {"current": page, "total": total_pages}}
+
 
 @router.get("/user/{user_id}/videos", status_code=status.HTTP_200_OK, response_model=dict)
 def list_videos_by_user(
@@ -381,7 +310,7 @@ def list_videos_by_user(
     q = (
         db.query(Video)
           .filter(Video.user_id == user_id)
-          .options(joinedload(Video.formats))
+          .options(joinedload(Video.formats), joinedload(Video.user))
           .order_by(desc(Video.id))
     )
 
@@ -390,39 +319,33 @@ def list_videos_by_user(
 
     if total_items == 0:
         if page != 1:
-            raise HTTPException(
-                status_code=400,
-                detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]}
-            )
-        return {
-            "message": "OK",
-            "data": [],
-            "pager": {"current": 1, "total": 0},
-        }
+            raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]})
+        return {"message": "OK", "data": [], "pager": {"current": 1, "total": 0}}
 
     if page > total_pages:
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]}
-        )
+        raise HTTPException(status_code=400, detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]})
 
     offset = (page - 1) * perPage
     videos: List[Video] = q.offset(offset).limit(perPage).all()
 
-    data = [
-        {
+    data = []
+    for v in videos:
+        user_obj = None
+        if v.user:
+            user_obj = {
+                "id": v.user.id,
+                "username": v.user.username,
+                "pseudo": v.user.pseudo,
+                "created_at": v.user.created_at.isoformat() if getattr(v.user, "created_at", None) else None,
+            }
+        data.append({
             "id": v.id,
             "source": v.source,
             "created_at": v.created_at.isoformat() if getattr(v, "created_at", None) else None,
             "views": v.views,
             "enabled": v.enabled,
+            "user": user_obj,
             "format": _format_dict_from_video(v),
-        }
-        for v in videos
-    ]
+        })
 
-    return {
-        "message": "OK",
-        "data": data,
-        "pager": {"current": page, "total": total_pages},
-    }
+    return {"message": "OK", "data": data, "pager": {"current": page, "total": total_pages}}
