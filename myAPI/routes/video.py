@@ -374,7 +374,7 @@ def list_videos_by_user(
 
 @router.patch("/video/{video_id}", status_code=status.HTTP_200_OK, response_model=dict)
 def encode_video_by_id(
-    video_id: int = PathParam   (..., ge=1),
+    video_id: int = PathParam(..., ge=1),
     format: str = Body(..., description="1080|720|480|360|240|144"),
     file: str = Body(...,
                      description="URI public encodé ex: /public/videos/1/xxx_480.mp4"),
@@ -448,6 +448,123 @@ def encode_video_by_id(
             "pseudo": video.user.pseudo,
             "created_at": video.user.created_at.isoformat() if getattr(video.user, "created_at", None) else None,
         }
+
+    data = {
+        "id": video.id,
+        "source": video.source,
+        "created_at": video.created_at.isoformat() if getattr(video, "created_at", None) else None,
+        "views": video.views,
+        "enabled": video.enabled,
+        "user": user_obj,
+        "format": _format_dict_from_video(video),
+    }
+    return {"message": "OK", "data": data}
+
+
+@router.put("/video/{video_id}", status_code=status.HTTP_200_OK, response_model=dict)
+def update_video(
+    video_id: int,
+    name: Optional[str] = Body(None, description="Nouveau nom de la vidéo"),
+    user: Optional[int] = Body(
+        None, description="Nouvel owner user_id (réassignation)"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    video = (
+        db.query(Video)
+        .options(joinedload(Video.user), joinedload(Video.formats))
+        .filter(Video.id == video_id)
+        .first()
+    )
+    if not video:
+        raise HTTPException(status_code=404, detail={"message": "Not found"})
+
+    if current_user.id != video.user_id:
+        raise HTTPException(status_code=403, detail={"message": "Forbidden"})
+
+    changes = []
+
+    if name is not None:
+        new_name = str(name).strip()
+        if not new_name:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Bad Request", "code": 10001,
+                        "data": ["'name' ne peut pas être vide"]}
+            )
+        if new_name != video.name:
+            video.name = new_name
+            changes.append("name")
+
+    if user is not None:
+        try:
+            new_user_id = int(user)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Bad Request", "code": 10001,
+                        "data": ["'user' doit être un entier"]}
+            )
+
+        target_user = db.query(User).filter(User.id == new_user_id).first()
+        if not target_user:
+            raise HTTPException(status_code=404, detail={
+                                "message": "Not found"})
+
+        if new_user_id != video.user_id:
+            video.user_id = new_user_id
+            changes.append("user")
+
+    if not changes:
+        user_obj = None
+        if video.user:
+            user_obj = {
+                "id": video.user.id,
+                "username": video.user.username,
+                "pseudo": video.user.pseudo,
+                "created_at": video.user.created_at.isoformat() if getattr(video.user, "created_at", None) else None,
+            }
+            if current_user.id == video.user_id:
+                user_obj["email"] = video.user.email
+
+        data = {
+            "id": video.id,
+            "source": video.source,
+            "created_at": video.created_at.isoformat() if getattr(video, "created_at", None) else None,
+            "views": video.views,
+            "enabled": video.enabled,
+            "user": user_obj,
+            "format": _format_dict_from_video(video),
+        }
+        return {"message": "OK", "data": data}
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10001,
+                    "data": ["Impossible de mettre à jour la vidéo"]}
+        )
+
+    video = (
+        db.query(Video)
+        .options(joinedload(Video.user), joinedload(Video.formats))
+        .filter(Video.id == video_id)
+        .first()
+    )
+
+    user_obj = None
+    if video.user:
+        user_obj = {
+            "id": video.user.id,
+            "username": video.user.username,
+            "pseudo": video.user.pseudo,
+            "created_at": video.user.created_at.isoformat() if getattr(video.user, "created_at", None) else None,
+        }
+        if current_user.id == video.user_id:
+            user_obj["email"] = video.user.email
 
     data = {
         "id": video.id,
