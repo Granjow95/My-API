@@ -10,7 +10,8 @@ import math
 
 from fastapi import (
     APIRouter, Depends, status, HTTPException,
-    UploadFile, File, Form, Query, Request, Body, Path as PathParam
+    UploadFile, File, Form, Query, Request, Body, Path as PathParam,
+    Response
 )
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_, desc
@@ -25,6 +26,7 @@ router = APIRouter()
 log = logging.getLogger(__name__)
 
 VIDEO_DIR = Path("public") / "videos"
+PUBLIC_ROOT = VIDEO_DIR.parent.resolve()
 ALLOWED_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv"}
 ALLOWED_FORMATS = {"1080", "720", "480", "360", "240", "144"}
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
@@ -380,7 +382,6 @@ def encode_video_by_id(
                      description="URI public encodé ex: /public/videos/1/xxx_480.mp4"),
     db: Session = Depends(get_db),
 ):
-
     fmt = (format or "").strip()
     uri = (file or "").strip()
 
@@ -412,16 +413,53 @@ def encode_video_by_id(
     if not video:
         raise HTTPException(status_code=404, detail={"message": "Not found"})
 
-    if uri.startswith("./"):
-        uri = uri[1:]
-    if uri.startswith("public/"):
-        uri = "/" + uri
+    norm_uri = uri[1:] if uri.startswith("/") else uri
+    disk_rel = Path(norm_uri)
+    try:
+        disk_abs = (Path.cwd() / disk_rel).resolve()
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10001,
+                    "data": ["file path invalide"]}
+        )
+
+    try:
+        disk_abs.relative_to(PUBLIC_ROOT)
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10001,
+                    "data": ["file doit être sous /public"]}
+        )
+
+    expected_dir = (VIDEO_DIR / str(video.user_id)).resolve()
+    try:
+        disk_abs.relative_to(expected_dir)
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10001,
+                    "data": [f"file doit se trouver dans /public/videos/{video.user_id}/"]}
+        )
+
+    if not (disk_abs.exists() and disk_abs.is_file()):
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10001,
+                    "data": ["file introuvable sur le disque"]}
+        )
+
+    stored_uri = norm_uri if norm_uri.startswith("public/") else f"public/{norm_uri}" \
+        if not norm_uri.startswith("public/") else norm_uri
+    stored_uri = "/" + \
+        stored_uri if not stored_uri.startswith("/") else stored_uri
 
     vf = next((f for f in (video.formats or []) if f.code == fmt), None)
     if vf:
-        vf.uri = uri
+        vf.uri = stored_uri
     else:
-        db.add(VideoFormat(video_id=video.id, code=fmt, uri=uri))
+        db.add(VideoFormat(video_id=video.id, code=fmt, uri=stored_uri))
 
     try:
         db.commit()
@@ -429,8 +467,8 @@ def encode_video_by_id(
         db.rollback()
         raise HTTPException(
             status_code=400,
-            detail={"message": "Bad Request", "code": 10001,
-                    "data": ["Impossible d'enregistrer le format encodé"]}
+            detail={"message": "Bad Request", "code": 10001, "data": [
+                "Impossible d'enregistrer le format encodé"]}
         )
 
     video = (
@@ -576,3 +614,56 @@ def update_video(
         "format": _format_dict_from_video(video),
     }
     return {"message": "OK", "data": data}
+
+
+@router.delete("/video/{video_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_video(
+    video_id: int = PathParam(..., ge=1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    video = (
+        db.query(Video)
+        .options(joinedload(Video.formats), joinedload(Video.user))
+        .filter(Video.id == video_id)
+        .first()
+    )
+    if not video:
+        raise HTTPException(status_code=404, detail={"message": "Not found"})
+
+    if current_user.id != video.user_id:
+        raise HTTPException(status_code=403, detail={"message": "Forbidden"})
+
+    def _safe_unlink(uri: Optional[str]):
+        if not uri:
+            return
+        u = uri.strip()
+        if u.startswith("./"):
+            u = u[2:]
+        if u.startswith("/"):
+            u = u[1:]
+        p = Path(u)
+        try:
+            p.unlink(missing_ok=True)
+        except Exception:
+            log.warning("Impossible de supprimer le fichier: %s", p)
+
+    _safe_unlink(video.source)
+
+    for vf in (video.formats or []):
+        _safe_unlink(vf.uri)
+
+    try:
+        for vf in (video.formats or []):
+            db.delete(vf)
+        db.delete(video)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail={"message": "Internal Server Error", "code": 10007,
+                    "data": ["Echec de suppression en base"]},
+        )
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
