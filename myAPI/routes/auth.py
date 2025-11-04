@@ -1,4 +1,3 @@
-# routes/auth.py
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
@@ -12,6 +11,7 @@ from schemas.auth import AuthRequest
 
 router = APIRouter()
 
+
 @router.post("/", status_code=status.HTTP_201_CREATED)
 def login(payload: AuthRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(
@@ -21,14 +21,16 @@ def login(payload: AuthRequest, db: Session = Depends(get_db)):
     if not user or not verify_password(payload.password, user.password):
         raise HTTPException(
             status_code=400,
-            detail={"message": "Bad Request", "code": 10002, "data": ["Invalid credentials"]}
+            detail={"message": "Bad Request", "code": 10002,
+                    "data": ["Invalid credentials"]}
         )
 
     db.query(Token).filter(
         Token.expired_at < datetime.now(timezone.utc).replace(tzinfo=None)
     ).delete(synchronize_session=False)
 
-    db.query(Token).filter(Token.user_id == user.id).delete(synchronize_session=False)
+    db.query(Token).filter(Token.user_id == user.id).delete(
+        synchronize_session=False)
     db.commit()
 
     token_str, exp = create_access_token(str(user.id))

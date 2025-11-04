@@ -12,6 +12,7 @@ from schemas.user import UserCreate, UserUpdate
 
 router = APIRouter()
 
+
 @router.post("/user", status_code=status.HTTP_201_CREATED, response_model=dict)
 def create_user(user: UserCreate, db: Session = Depends(get_db)):
     errors = []
@@ -38,7 +39,7 @@ def create_user(user: UserCreate, db: Session = Depends(get_db)):
     db.refresh(new_user)
 
     return {
-        "message": "Ok",
+        "message": "OK",
         "data": {
             "id": new_user.id,
             "username": new_user.username,
@@ -108,7 +109,7 @@ def update_user(
     db.refresh(user)
 
     return {
-        "message": "Ok",
+        "message": "OK",
         "data": {
             "id": user.id,
             "username": user.username,
@@ -117,6 +118,7 @@ def update_user(
             "email": user.email
         },
     }
+
 
 @router.delete("/user/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_user(
@@ -141,12 +143,15 @@ def delete_user(
     db.commit()
     return None
 
+
 @router.get("/users", status_code=status.HTTP_200_OK, response_model=dict)
 def list_users(
-    pseudo: Optional[str] = Query(None, description="Filtre partiel sur le pseudo"),
+    pseudo: Optional[str] = Query(
+        None, description="Filtre partiel sur le pseudo"),
     page: int = Query(1, ge=1, description="Numéro de page (>=1)"),
     perPage: int = Query(5, gt=0, description="Éléments par page"),
-    per_page: Optional[int] = Query(None, alias="per_page", description="Alias accepté"),
+    per_page: Optional[int] = Query(
+        None, alias="per_page", description="Alias accepté"),
     db: Session = Depends(get_db),
 ):
     if per_page is not None:
@@ -163,7 +168,8 @@ def list_users(
         if page != 1:
             raise HTTPException(
                 status_code=400,
-                detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]}
+                detail={"message": "Bad Request",
+                        "code": 10010, "data": ["Invalid page"]}
             )
         return {
             "message": "OK",
@@ -174,7 +180,8 @@ def list_users(
     if page > total_pages:
         raise HTTPException(
             status_code=400,
-            detail={"message": "Bad Request", "code": 10010, "data": ["Invalid page"]}
+            detail={"message": "Bad Request",
+                    "code": 10010, "data": ["Invalid page"]}
         )
 
     q = q.order_by(desc(User.id))
@@ -196,4 +203,33 @@ def list_users(
         "message": "OK",
         "data": data,
         "pager": {"current": page, "total": total_pages},
+    }
+
+
+@router.get("/user/{user_id}", status_code=status.HTTP_200_OK, response_model=dict)
+def get_user_by_id(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"message": "Not found"}
+        )
+
+    data = {
+        "id": user.id,
+        "username": user.username,
+        "pseudo": user.pseudo,
+        "created_at": user.created_at,
+    }
+
+    if current_user.id == user.id:
+        data["email"] = user.email
+
+    return {
+        "message": "OK",
+        "data": data
     }

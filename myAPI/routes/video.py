@@ -20,6 +20,7 @@ from db.database import get_db
 from models.user import User
 from models.video import Video
 from models.video_format import VideoFormat
+from models.comment import Comment
 from utils.auth import get_current_user
 
 router = APIRouter()
@@ -667,3 +668,126 @@ def delete_video(
         )
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/video/{video_id}/comment", status_code=status.HTTP_201_CREATED, response_model=dict)
+def create_comment_for_video(
+    video_id: int = PathParam(..., ge=1),
+    body: Optional[str] = Body(
+        None, embed=True, description="Contenu du commentaire"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    video = db.query(Video).filter(Video.id == video_id).first()
+    if not video:
+        raise HTTPException(status_code=404, detail={"message": "Not found"})
+
+    text = (body or "").strip()
+    if text == "":
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10001,
+                    "data": ["'body' is required"]}
+        )
+
+    comment = Comment(
+        body=text,
+        user_id=current_user.id,
+        video_id=video.id,
+    )
+
+    try:
+        db.add(comment)
+        db.commit()
+        db.refresh(comment)
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request", "code": 10001,
+                    "data": ["unable to save comment"]}
+        )
+
+    user_obj = {
+        "id": current_user.id,
+        "username": current_user.username,
+        "pseudo": current_user.pseudo,
+        "created_at": current_user.created_at.isoformat() if getattr(current_user, "created_at", None) else None,
+    }
+    if getattr(current_user, "email", None):
+        user_obj["email"] = current_user.email
+
+    return {
+        "message": "OK",
+        "data": {
+            "id": comment.id,
+            "body": comment.body,
+            "user": user_obj,
+        }
+    }
+
+
+@router.get("/video/{video_id}/comments", status_code=status.HTTP_200_OK, response_model=dict)
+def list_comments_for_video(
+    video_id: int = PathParam(..., ge=1),
+    page: int = Query(1, ge=1, description="Numéro de page (>=1)"),
+    perPage: int = Query(5, gt=0, description="Éléments par page"),
+    per_page: Optional[int] = Query(
+        None, alias="per_page", description="Alias accepté"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    video = db.query(Video).filter(Video.id == video_id).first()
+    if not video:
+        raise HTTPException(status_code=404, detail={"message": "Not found"})
+
+    if per_page is not None:
+        perPage = per_page
+
+    q = (
+        db.query(Comment, User)
+          .join(User, User.id == Comment.user_id)
+          .filter(Comment.video_id == video_id)
+          .order_by(desc(Comment.id))
+    )
+
+    total_items = q.count()
+    total_pages = math.ceil(total_items / perPage) if total_items else 0
+
+    if total_items == 0:
+        if page != 1:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Bad Request",
+                        "code": 10010, "data": ["Invalid page"]}
+            )
+        return {"message": "OK", "data": [], "pager": {"current": 1, "total": 0}}
+
+    if page > total_pages:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Bad Request",
+                    "code": 10010, "data": ["Invalid page"]}
+        )
+
+    offset = (page - 1) * perPage
+    rows = q.offset(offset).limit(perPage).all()
+
+    data = []
+    for c, u in rows:
+        user_obj = {
+            "id": u.id,
+            "username": u.username,
+            "pseudo": u.pseudo,
+            "created_at": u.created_at.isoformat() if getattr(u, "created_at", None) else None,
+        }
+        if current_user.id == u.id and getattr(u, "email", None):
+            user_obj["email"] = u.email
+
+        data.append({
+            "id": c.id,
+            "body": c.body,
+            "user": user_obj,
+        })
+
+    return {"message": "OK", "data": data, "pager": {"current": page, "total": total_pages}}
